@@ -6,7 +6,6 @@ const { marked } = require('marked');
 const pptxgen = require('pptxgenjs');
 
 const app = express();
-
 app.use(cors());
 app.use(express.json({ limit: '5mb' }));
 
@@ -17,6 +16,39 @@ app.get('/', (req, res) => {
 });
 
 // ==========================================
+// PROJECTS CONTENT FILTER
+// ==========================================
+
+function getProjectsOnlyMarkdown(markdown) {
+    const tokens = marked.lexer(String(markdown || '').trim());
+    const keptTokens = [];
+
+    const unwantedHeadings = [
+        'achievement',
+        'achievements',
+        'key achievements',
+        'additional information',
+        'declaration'
+    ];
+
+    for (const token of tokens) {
+        if (token.type === 'heading') {
+            const heading = String(token.text || '')
+                .trim()
+                .toLowerCase();
+
+            if (unwantedHeadings.includes(heading)) {
+                break;
+            }
+        }
+
+        keptTokens.push(token.raw || '');
+    }
+
+    return keptTokens.join('');
+}
+
+// ==========================================
 // MARKDOWN HELPERS FOR PDF
 // ==========================================
 
@@ -25,32 +57,17 @@ function getInlineRuns(tokens, style = {}, runs = []) {
 
     for (const token of tokens) {
         if (token.type === 'strong') {
-            getInlineRuns(token.tokens, {
-                ...style,
-                bold: true
-            }, runs);
+            getInlineRuns(token.tokens, { ...style, bold: true }, runs);
         } else if (token.type === 'em') {
-            getInlineRuns(token.tokens, {
-                ...style,
-                italic: true
-            }, runs);
+            getInlineRuns(token.tokens, { ...style, italic: true }, runs);
         } else if (token.type === 'link') {
             getInlineRuns(token.tokens, style, runs);
         } else if (token.type === 'br') {
             runs.push({ text: '\n', style });
         } else if (
-            token.type === 'text' ||
-            token.type === 'codespan'
+            ['text', 'codespan', 'escape'].includes(token.type)
         ) {
-            runs.push({
-                text: token.text,
-                style
-            });
-        } else if (token.type === 'escape') {
-            runs.push({
-                text: token.text,
-                style
-            });
+            runs.push({ text: token.text, style });
         }
     }
 
@@ -86,10 +103,7 @@ function renderInline(
     const runs = getInlineRuns(tokens);
 
     if (prefix) {
-        runs.unshift({
-            text: prefix,
-            style: {}
-        });
+        runs.unshift({ text: prefix, style: {} });
     }
 
     if (runs.length === 0) {
@@ -116,9 +130,7 @@ function renderMarkdown(doc, content, baseFont, headingColor) {
     const tokens = marked.lexer(content || 'Not provided');
 
     for (const token of tokens) {
-        if (token.type === 'space') {
-            continue;
-        }
+        if (token.type === 'space') continue;
 
         if (token.type === 'heading') {
             doc.moveDown(0.5);
@@ -142,6 +154,7 @@ function renderMarkdown(doc, content, baseFont, headingColor) {
             });
 
             doc.moveDown(0.2);
+
         } else if (token.type === 'paragraph') {
             renderInline(
                 doc,
@@ -152,6 +165,7 @@ function renderMarkdown(doc, content, baseFont, headingColor) {
             );
 
             doc.moveDown(0.3);
+
         } else if (token.type === 'list') {
             for (const item of token.items) {
                 const itemTokens = item.tokens || [];
@@ -175,6 +189,7 @@ function renderMarkdown(doc, content, baseFont, headingColor) {
             }
 
             doc.moveDown(0.3);
+
         } else if (token.type === 'code') {
             doc.font('Courier')
                 .fontSize(9)
@@ -185,6 +200,7 @@ function renderMarkdown(doc, content, baseFont, headingColor) {
                 });
 
             doc.moveDown(0.3);
+
         } else if (token.type === 'blockquote') {
             renderMarkdown(
                 doc,
@@ -281,9 +297,13 @@ app.post('/api/generate-pdf', (req, res) => {
 
             doc.moveDown(0.3);
 
+            const sectionContent = title === 'Projects'
+                ? getProjectsOnlyMarkdown(content)
+                : content;
+
             renderMarkdown(
                 doc,
-                content,
+                sectionContent,
                 font,
                 headingColor
             );
@@ -307,6 +327,324 @@ app.post('/api/generate-pdf', (req, res) => {
 });
 
 // ==========================================
+// POWERPOINT MARKDOWN HELPERS
+// ==========================================
+
+function pptInlineRuns(tokens, style = {}, runs = []) {
+    if (!tokens) return runs;
+
+    for (const token of tokens) {
+        if (token.type === 'strong' || token.type === 'em') {
+            pptInlineRuns(token.tokens, {
+                ...style,
+                ...(token.type === 'strong'
+                    ? { bold: true }
+                    : { italic: true })
+            }, runs);
+
+        } else if (token.type === 'link') {
+            pptInlineRuns(token.tokens, {
+                ...style,
+                color: '2563EB',
+                underline: true
+            }, runs);
+
+        } else if (token.type === 'br') {
+            runs.push({
+                text: '\n',
+                options: { ...style, breakLine: true }
+            });
+
+        } else if (
+            ['text', 'codespan', 'escape'].includes(token.type)
+        ) {
+            if (token.text) {
+                runs.push({
+                    text: token.text,
+                    options: { ...style }
+                });
+            }
+
+        } else if (token.type === 'del') {
+            pptInlineRuns(token.tokens, {
+                ...style,
+                strike: true
+            }, runs);
+        }
+    }
+
+    return runs;
+}
+
+function makePptBlocks(markdown) {
+    const tokens = marked.lexer(String(markdown || '').trim());
+    const blocks = [];
+
+    for (const token of tokens) {
+        if (token.type === 'heading') {
+            blocks.push({
+                type: 'heading',
+                runs: pptInlineRuns(token.tokens),
+                text: token.text || ''
+            });
+
+        } else if (token.type === 'paragraph') {
+            blocks.push({
+                type: 'paragraph',
+                runs: pptInlineRuns(token.tokens),
+                text: token.text || ''
+            });
+
+        } else if (token.type === 'list') {
+            for (const item of token.items || []) {
+                const itemText = (item.text || '').trim();
+
+                if (itemText) {
+                    const inlineTokens =
+                        marked.lexer(itemText)[0]?.tokens ||
+                        [{ type: 'text', text: itemText }];
+
+                    blocks.push({
+                        type: 'bullet',
+                        runs: pptInlineRuns(inlineTokens),
+                        text: itemText,
+                        ordered: Boolean(token.ordered)
+                    });
+                }
+            }
+
+        } else if (token.type === 'blockquote') {
+            const quote = (token.tokens || [])
+                .map(part => part.text || part.raw || '')
+                .join(' ')
+                .trim();
+
+            if (quote) {
+                blocks.push({
+                    type: 'quote',
+                    runs: [{
+                        text: quote,
+                        options: { italic: true }
+                    }],
+                    text: quote
+                });
+            }
+
+        } else if (token.type === 'code') {
+            blocks.push({
+                type: 'code',
+                runs: [{ text: token.text || '' }],
+                text: token.text || ''
+            });
+        }
+    }
+
+    return blocks;
+}
+
+// ==========================================
+// POWERPOINT PAGINATION
+// ==========================================
+
+const PPT_CONTENT_START_Y = 1.34;
+const PPT_CONTENT_END_Y = 6.96;
+const PPT_CONTENT_GAP = 0.035;
+
+function getPptBlockLayout(block) {
+    const isHeading = block.type === 'heading';
+    const isBullet = block.type === 'bullet';
+
+    const fontSize = isHeading
+        ? 17
+        : block.type === 'code' ? 11 : 14;
+
+    const text = String(block.text || '');
+    const charsPerLine = isHeading ? 88 : 112;
+
+    const approxLines = Math.max(
+        1,
+        Math.ceil(text.length / charsPerLine)
+    );
+
+    const height = Math.max(
+        0.27,
+        Math.min(approxLines * (fontSize / 48), 1.45)
+    );
+
+    return {
+        isHeading,
+        isBullet,
+        fontSize,
+        height,
+        gap: isHeading ? 0.055 : PPT_CONTENT_GAP
+    };
+}
+
+function paginatePptSections(sections) {
+    const pages = [];
+    const availableHeight =
+        PPT_CONTENT_END_Y - PPT_CONTENT_START_Y;
+
+    for (const [sectionTitle, content] of sections) {
+        // Projects section se unwanted content remove karo
+        const sectionContent = sectionTitle === 'Projects'
+            ? getProjectsOnlyMarkdown(content)
+            : content;
+
+        const blocks = makePptBlocks(sectionContent);
+
+        const sectionBlocks = blocks.length
+            ? blocks
+            : [{
+                type: 'paragraph',
+                text: 'Not provided',
+                runs: [{ text: 'Not provided' }]
+            }];
+
+        let currentPageBlocks = [];
+        let usedHeight = 0;
+
+        for (const block of sectionBlocks) {
+            const layout = getPptBlockLayout(block);
+            const blockHeight = layout.height + layout.gap;
+
+            if (
+                currentPageBlocks.length > 0 &&
+                usedHeight + blockHeight > availableHeight
+            ) {
+                pages.push({
+                    title: sectionTitle,
+                    blocks: currentPageBlocks
+                });
+
+                currentPageBlocks = [];
+                usedHeight = 0;
+            }
+
+            currentPageBlocks.push(block);
+            usedHeight += blockHeight;
+        }
+
+        if (currentPageBlocks.length > 0) {
+            pages.push({
+                title: sectionTitle,
+                blocks: currentPageBlocks
+            });
+        }
+    }
+
+    return pages;
+}
+
+// ==========================================
+// POWERPOINT CONTENT SLIDE DESIGN
+// ==========================================
+
+function addPptContentSlide(
+    pptx,
+    title,
+    blocks,
+    pageNumber,
+    totalPages
+) {
+    const slide = pptx.addSlide();
+
+    slide.background = {
+        color: 'FFFFFF'
+    };
+
+    slide.addText(title, {
+        x: 0.65,
+        y: 0.35,
+        w: 12,
+        h: 0.65,
+        fontFace: 'Aptos Display',
+        fontSize: 26,
+        bold: true,
+        color: '1D4ED8',
+        margin: 0,
+        fit: 'shrink'
+    });
+
+    slide.addShape(pptx.ShapeType.line, {
+        x: 0.65,
+        y: 1.12,
+        w: 12,
+        h: 0,
+        line: {
+            color: '1D4ED8',
+            width: 1.5
+        }
+    });
+
+    let y = PPT_CONTENT_START_Y;
+
+    for (const block of blocks) {
+        const layout = getPptBlockLayout(block);
+
+        const {
+            isHeading,
+            isBullet,
+            fontSize,
+            height,
+            gap
+        } = layout;
+
+        const options = {
+            x: isBullet ? 1.05 : 0.85,
+            y,
+            w: isBullet ? 11.2 : 11.5,
+            h: height,
+            fontFace: block.type === 'code'
+                ? 'Consolas'
+                : 'Aptos',
+            fontSize,
+            color: isHeading
+                ? '1E40AF'
+                : block.type === 'quote'
+                    ? '475569'
+                    : '333333',
+            bold: isHeading,
+            italic: block.type === 'quote',
+            valign: 'mid',
+            margin: 0.03,
+            breakLine: false,
+            fit: 'shrink',
+            paraSpaceAfterPt: 4,
+
+            ...(isBullet ? {
+                bullet: block.ordered
+                    ? { type: 'number' }
+                    : { indent: 14 },
+                hanging: 4
+            } : {})
+        };
+
+        const runs = block.runs?.length
+            ? block.runs
+            : [{ text: block.text || '' }];
+
+        slide.addText(runs, options);
+
+        y += height + gap;
+    }
+
+    slide.addText(
+        `Resume Exporter  •  ${pageNumber}/${totalPages}`,
+        {
+            x: 0.65,
+            y: 7.12,
+            w: 12,
+            h: 0.18,
+            fontSize: 9,
+            color: '94A3B8',
+            align: 'right',
+            margin: 0
+        }
+    );
+}
+
+// ==========================================
 // POWERPOINT GENERATION API
 // ==========================================
 
@@ -327,138 +665,117 @@ app.post('/api/generate-ppt', async (req, res) => {
             lang: 'en-US'
         };
 
-        const headingColor = '2563EB';
-        const textColor = '333333';
+        // ======================================
+        // INTRODUCTION SLIDE
+        // ======================================
 
-        // Create introduction slide
-        const introSlide = pptx.addSlide();
+        const intro = pptx.addSlide();
 
-        introSlide.background = {
-            color: 'F1F5F9'
+        intro.background = {
+            color: 'EFF6FF'
         };
 
-        introSlide.addText(resume.name || 'Your Name', {
-            x: 0.8,
+        intro.addShape(pptx.ShapeType.rect, {
+            x: 0,
+            y: 0,
+            w: 0.22,
+            h: 7.5,
+            line: {
+                color: '2563EB',
+                transparency: 100
+            },
+            fill: {
+                color: '2563EB'
+            }
+        });
+
+        intro.addText(resume.name || 'Your Name', {
+            x: 0.9,
             y: 2,
             w: 11.5,
-            h: 0.8,
-            fontSize: 36,
+            h: 0.85,
+            fontFace: 'Aptos Display',
+            fontSize: 38,
             bold: true,
-            color: headingColor,
+            color: '1D4ED8',
             align: 'center',
-            breakLine: false,
+            margin: 0.04,
             fit: 'shrink'
         });
 
-        introSlide.addText(resume.role || 'Professional', {
-            x: 0.8,
+        intro.addText(resume.role || 'Professional', {
+            x: 1,
             y: 3,
-            w: 11.5,
-            h: 0.5,
+            w: 11.2,
+            h: 0.55,
             fontSize: 24,
-            color: textColor,
+            color: '334155',
             align: 'center',
+            margin: 0.03,
             fit: 'shrink'
         });
 
-        introSlide.addText(
-            `${resume.email || ''}   |   ${resume.phone || ''}`,
-            {
-                x: 0.8,
+        const contact = [
+            resume.email,
+            resume.phone,
+            resume.address
+        ].filter(Boolean).join('  |  ');
+
+        if (contact) {
+            intro.addText(contact, {
+                x: 0.9,
                 y: 4,
                 w: 11.5,
-                h: 0.4,
-                fontSize: 16,
+                h: 0.55,
+                fontSize: 14,
                 color: '64748B',
                 align: 'center',
-                fit: 'shrink'
-            }
-        );
-
-        // Helper to create content slides
-        const addSlide = (title, content) => {
-            const slide = pptx.addSlide();
-
-            slide.background = {
-                color: 'FFFFFF'
-            };
-
-            slide.addText(title, {
-                x: 0.6,
-                y: 0.4,
-                w: 12,
-                h: 0.7,
-                fontFace: 'Aptos Display',
-                fontSize: 28,
-                bold: true,
-                color: headingColor,
+                margin: 0.03,
                 fit: 'shrink'
             });
+        }
 
-            slide.addShape(pptx.ShapeType.line, {
-                x: 0.6,
-                y: 1.25,
-                w: 12,
-                h: 0,
-                line: {
-                    color: headingColor,
-                    width: 1.5
-                }
-            });
+        intro.addText('PROFESSIONAL RESUME', {
+            x: 1,
+            y: 6.65,
+            w: 11,
+            h: 0.25,
+            fontSize: 10,
+            bold: true,
+            charSpacing: 2,
+            color: '64748B',
+            align: 'center',
+            margin: 0
+        });
 
-            slide.addText(content || 'Not provided', {
-                x: 0.8,
-                y: 1.6,
-                w: 11.5,
-                h: 5,
-                fontFace: 'Aptos',
-                fontSize: 20,
-                color: textColor,
-                valign: 'top',
-                margin: 0.1,
-                breakLine: false,
-                fit: 'shrink',
-                paraSpaceAfterPt: 12
-            });
+        // ======================================
+        // RESUME SECTIONS
+        // ======================================
 
-            slide.addText('Resume Exporter', {
-                x: 0.6,
-                y: 7.1,
-                w: 12,
-                h: 0.2,
-                fontSize: 9,
-                color: '888888',
-                align: 'right'
-            });
-        };
+        const sections = [
+            ['Professional Summary', resume.summary],
+            ['Education', resume.education],
+            ['Skills', resume.skills],
+            ['Experience', resume.experience],
+            ['Projects', resume.projects]
+        ];
 
-        // Create remaining slides
-        addSlide(
-            'Professional Summary',
-            resume.summary
-        );
+        const pages = paginatePptSections(sections);
 
-        addSlide(
-            'Education',
-            resume.education
-        );
+        pages.forEach((page, index) => {
+            addPptContentSlide(
+                pptx,
+                page.title,
+                page.blocks,
+                index + 1,
+                pages.length
+            );
+        });
 
-        addSlide(
-            'Skills',
-            resume.skills
-        );
+        // ======================================
+        // GENERATE POWERPOINT FILE
+        // ======================================
 
-        addSlide(
-            'Experience',
-            resume.experience
-        );
-
-        addSlide(
-            'Projects',
-            resume.projects
-        );
-
-        // Generate PowerPoint buffer
         const pptxBuffer = await pptx.write({
             outputType: 'nodebuffer'
         });
