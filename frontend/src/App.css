@@ -252,3 +252,35 @@ body {
   color: #64748b;
   font-size: 12px;
 }
+
+
+
+.download-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ppt-download-btn {
+  background: #16a34a;
+}
+
+.ppt-download-btn:hover {
+  background: #15803d;
+}
+
+.download-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+@media (max-width: 650px) {
+  .navbar {
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  .download-actions {
+    flex-wrap: wrap;
+  }
+}

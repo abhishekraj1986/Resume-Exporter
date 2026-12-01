@@ -20,6 +20,7 @@ function App() {
   })
 
   const [loading, setLoading] = useState(false)
+  const [pptLoading, setPptLoading] = useState(false)
 
   const updateField = (e) => {
     setResume({
@@ -28,6 +29,7 @@ function App() {
     })
   }
 
+  // Download PDF
   const downloadPDF = async () => {
     try {
       setLoading(true)
@@ -61,16 +63,67 @@ function App() {
       link.click()
       link.remove()
 
-      window.URL.revokeObjectURL(url)
+      window.setTimeout(() => {
+        window.URL.revokeObjectURL(url)
+      }, 1000)
 
       alert('Resume PDF downloaded successfully!')
 
     } catch (error) {
-      console.error(error)
+      console.error('PDF Error:', error)
       alert('PDF download failed. Please check backend server.')
 
     } finally {
       setLoading(false)
+    }
+  }
+
+  // Download PowerPoint
+  const downloadPPT = async () => {
+    try {
+      setPptLoading(true)
+
+      const response = await fetch(
+        'http://localhost:5000/api/generate-ppt',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            ...resume,
+            template
+          })
+        }
+      )
+
+      if (!response.ok) {
+        throw new Error('PowerPoint generation failed')
+      }
+
+      const blob = await response.blob()
+      const url = window.URL.createObjectURL(blob)
+
+      const link = document.createElement('a')
+      link.href = url
+      link.download = 'My-Resume-Presentation.pptx'
+
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+
+      window.setTimeout(() => {
+        window.URL.revokeObjectURL(url)
+      }, 1000)
+
+      alert('PowerPoint presentation downloaded successfully!')
+
+    } catch (error) {
+      console.error('PowerPoint Error:', error)
+      alert('PowerPoint download failed. Please check backend server.')
+
+    } finally {
+      setPptLoading(false)
     }
   }
 
@@ -91,13 +144,27 @@ function App() {
           Resume<span>Craft.</span>
         </h2>
 
-        <button
-          className="download-btn"
-          onClick={downloadPDF}
-          disabled={loading}
-        >
-          {loading ? 'Generating PDF...' : 'Download PDF'}
-        </button>
+        <div className="download-actions">
+
+          <button
+            className="download-btn"
+            onClick={downloadPDF}
+            disabled={loading || pptLoading}
+          >
+            {loading ? 'Generating PDF...' : 'Download PDF'}
+          </button>
+
+          <button
+            className="download-btn ppt-download-btn"
+            onClick={downloadPPT}
+            disabled={loading || pptLoading}
+          >
+            {pptLoading
+              ? 'Generating PPT...'
+              : 'Download PowerPoint'}
+          </button>
+
+        </div>
       </header>
 
       <main className="workspace">
@@ -106,6 +173,7 @@ function App() {
         <section className="editor">
 
           <h2>Build Your Resume</h2>
+
           <p className="subtitle">
             Fill in your details below.
           </p>
@@ -120,8 +188,9 @@ function App() {
             {['modern', 'classic', 'minimal'].map((item) => (
               <button
                 key={item}
-                className={`template-btn ${template === item ? 'active' : ''
-                  }`}
+                className={`template-btn ${
+                  template === item ? 'active' : ''
+                }`}
                 onClick={() => setTemplate(item)}
               >
                 {item.charAt(0).toUpperCase() + item.slice(1)}
@@ -233,7 +302,9 @@ function App() {
             <h3>Projects</h3>
 
             <div className="markdown-content">
-              <ReactMarkdown>{resume.projects}</ReactMarkdown>
+              <ReactMarkdown>
+                {resume.projects}
+              </ReactMarkdown>
             </div>
 
           </div>
