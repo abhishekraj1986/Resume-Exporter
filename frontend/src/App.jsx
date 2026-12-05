@@ -35,7 +35,7 @@ function App() {
       setLoading(true)
 
       const response = await fetch(
-        'http://localhost:5000/api/generate-pdf',
+        '/api/generate-pdf',
         {
           method: 'POST',
           headers: {
@@ -84,7 +84,7 @@ function App() {
       setPptLoading(true)
 
       const response = await fetch(
-        'http://localhost:5000/api/generate-ppt',
+        '/api/generate-ppt',
         {
           method: 'POST',
           headers: {
